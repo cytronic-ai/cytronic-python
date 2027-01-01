@@ -9,11 +9,11 @@ Python 3.9 or later. One dependency: `requests`.
 
 ## Install
 
-Until the package is on PyPI:
-
 ```bash
-pip install git+https://github.com/cytronic-ai/cytronic-python
+pip install git+https://github.com/cytronic-ai/cytronic-python@v0.1.0
 ```
+
+Every version is on the [releases page](https://github.com/cytronic-ai/cytronic-python/releases). Leave off `@v0.1.0` for the newest code.
 
 ## Quickstart
 

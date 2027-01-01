@@ -2,6 +2,8 @@ name: test
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 13 * * *'  # releases anything a push didn't
   push:
   pull_request:
 
@@ -34,3 +36,56 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
+
+  # Releases main when the package changed since the last release. The version goes up by a patch, or by more when a
+  # commit message since then has [minor] or [major]. The new version is set in a commit that only the tag points to,
+  # so that commit's parent is the one on main, and main's own version stays as it is.
+  release:
+    needs: [test, lint]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency: release
+    permissions:
+      contents: write  # pushes the tag and creates the release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$(git ls-remote origin refs/heads/main | cut -f1)" ]; then
+            echo "main has moved on. The run for its newest commit releases it."
+            exit 0
+          fi
+          last=$(git tag --list 'v*' --sort=-v:refname | sed -n 1p)
+          if [ -z "$last" ]; then
+            version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/cytronic/version.py)
+          elif git diff --quiet "$last^" HEAD -- src pyproject.toml; then
+            echo "Nothing to release since $last."
+            exit 0
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            case "$(git log --format=%B "$last^..HEAD")" in
+              *'[major]'*) version="$((major + 1)).0.0" ;;
+              *'[minor]'*) version="$major.$((minor + 1)).0" ;;
+              *) version="$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+          sed -i "s/^__version__ = .*/__version__ = \"$version\"/" src/cytronic/version.py
+          python -m build
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --allow-empty -am "Release v$version"
+          git tag "v$version"
+          git push origin "v$version"
+          # Without its release, the tag would stop the next run from trying again.
+          gh release create "v$version" dist/* --verify-tag --generate-notes || {
+            git push --delete origin "v$version"
+            exit 1
+          }
